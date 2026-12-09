@@ -162,9 +162,20 @@ export const OperationalProvider: React.FC<{ children: React.ReactNode }> = ({ c
       .catch(() => undefined);
   }, []);
 
-  // Hybrid Realtime Coordinator: WebSocket when stateful/Fluid-pinned; honest DB event-cursor sync fallback on serverless
+  const realtimeMode = healthQuery.isError
+    ? "polling"
+    : healthQuery.data
+      ? healthQuery.data.serverless_mode
+        ? "polling"
+        : "ws"
+      : "pending";
+
+  // Hybrid Realtime Coordinator: wait for health capability check before opening WebSocket vs DB cursor sync
   useEffect(() => {
-    const serverlessFallbackOnly = Boolean(healthQuery.data?.serverless_mode);
+    if (realtimeMode === "pending") {
+      return;
+    }
+    const serverlessFallbackOnly = realtimeMode === "polling";
     let ws: WebSocket | null = null;
     let reconnectTimer: number | undefined;
     let pollTimer: number | undefined;
@@ -254,7 +265,7 @@ export const OperationalProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (pollTimer !== undefined) window.clearTimeout(pollTimer);
       ws?.close();
     };
-  }, [healthQuery.data?.serverless_mode, invalidateOperationalViews, syncEventsSinceCursor]);
+  }, [realtimeMode, invalidateOperationalViews, syncEventsSinceCursor]);
 
   const activeIncident = incidents.find((i) => i.id === selectedId) ?? null;
 
