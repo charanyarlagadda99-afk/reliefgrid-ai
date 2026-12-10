@@ -53,21 +53,7 @@ def clear_all_operational_data(db: Session) -> None:
     db.flush()
 
 
-def seed_demo_scenario(db: Session, reset: bool = False) -> dict[str, int]:
-    """
-    Seed the synthetic Brahmaputra Valley Monsoon Flood emergency scenario ("Operation JalSetu").
-    All records are explicitly marked as seeded_demo / simulated provenance.
-    Never overwrites existing operational data when reset=False.
-    """
-    existing_incident = db.scalar(select(Incident).order_by(Incident.id.asc()).limit(1))
-    existing_item = db.scalar(select(SupplyItem.id).limit(1))
-    if (existing_incident is not None or existing_item is not None) and not reset:
-        return {"already_seeded": 1, "incident_id": existing_incident.id if existing_incident else 0}
-
-    if reset:
-        clear_all_operational_data(db)
-
-    # 1. Supply Items
+def _seed_supply_items_and_network(db: Session) -> tuple[dict[str, SupplyItem], dict[str, RoadNode]]:
     items_data = [
         dict(code="ITEM-WAT", name="Clean Drinking Water (20L Jerrycan)", category="water", unit="jerrycans", criticality=5, weight_kg_per_unit=20.0, shelf_life_hours=720, handling_requirements="standard"),
         dict(code="ITEM-MED", name="Trauma & Cholera Medical Kits", category="medical", unit="kits", criticality=5, weight_kg_per_unit=12.0, shelf_life_hours=168, handling_requirements="cold_chain_preferred"),
@@ -83,7 +69,6 @@ def seed_demo_scenario(db: Session, reset: bool = False) -> dict[str, int]:
         db.flush()
         items_by_code[item.code] = item
 
-    # 2. Road Network Nodes (Assam / Brahmaputra Basin synthetic coordinates)
     nodes_data = [
         dict(code="SUP-GUW", name="Kamrup Central State Depot (Guwahati)", node_type="supplier", latitude=26.1445, longitude=91.7362, elevation_m=55.0),
         dict(code="SUP-TEZ", name="North Bank NGO Logistics Hub (Tezpur)", node_type="supplier", latitude=26.6528, longitude=92.7926, elevation_m=48.0),
@@ -106,7 +91,6 @@ def seed_demo_scenario(db: Session, reset: bool = False) -> dict[str, int]:
         db.flush()
         nodes_by_code[node.code] = node
 
-    # 3. Road Edges (undirected road corridors represented as bidirectional directed edges)
     corridors = [
         ("EDG-GUW-MOR", "Guwahati - Morigaon Highway", "SUP-GUW", "RC-MOR", 68.0, 85.0, "highway", "none", None, False, "clear_no_known_hazard", 1.0),
         ("EDG-MOR-NH27", "Morigaon - Nagaon NH-27 Link", "RC-MOR", "JCT-NH27", 42.0, 50.0, "highway", "none", None, False, "clear_no_known_hazard", 1.0),
@@ -146,6 +130,24 @@ def seed_demo_scenario(db: Session, reset: bool = False) -> dict[str, int]:
                 )
             )
     db.flush()
+    return items_by_code, nodes_by_code
+
+
+def seed_demo_scenario(db: Session, reset: bool = False) -> dict[str, int]:
+    """
+    Seed the synthetic Brahmaputra Valley Monsoon Flood emergency scenario ("Operation JalSetu").
+    All records are explicitly marked as seeded_demo / simulated provenance.
+    Never overwrites existing operational data when reset=False.
+    """
+    existing_incident = db.scalar(select(Incident).order_by(Incident.id.asc()).limit(1))
+    existing_item = db.scalar(select(SupplyItem.id).limit(1))
+    if (existing_incident is not None or existing_item is not None) and not reset:
+        return {"already_seeded": 1, "incident_id": existing_incident.id if existing_incident else 0}
+
+    if reset:
+        clear_all_operational_data(db)
+
+    items_by_code, nodes_by_code = _seed_supply_items_and_network(db)
 
     # 4. Suppliers
     suppliers_spec = [

@@ -23,12 +23,10 @@ _SECRET_PATTERNS = (
 
 def redact_secrets(text: str) -> str:
     """Strip known API key patterns and bearer credentials before logging or persistence."""
-    cleaned = text
-    cleaned = _SECRET_PATTERNS[0].sub("[REDACTED_KEY]", cleaned)
+    cleaned = _SECRET_PATTERNS[0].sub("[REDACTED_KEY]", text)
     cleaned = _SECRET_PATTERNS[1].sub("[REDACTED_KEY]", cleaned)
     cleaned = _SECRET_PATTERNS[2].sub(r"\1[REDACTED_TOKEN]", cleaned)
-    cleaned = _SECRET_PATTERNS[3].sub(r"\1[REDACTED_KEY]", cleaned)
-    return cleaned
+    return _SECRET_PATTERNS[3].sub(r"\1[REDACTED_KEY]", cleaned)
 
 
 class CloudLoggingJsonFormatter(logging.Formatter):

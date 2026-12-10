@@ -31,44 +31,29 @@ class GeminiCallResult:
     cached_hit: bool = False
 
 
-def _deterministic_parse_incident_report(report_text: str) -> ParsedIncidentNeeds:
-    """
-    Deterministic natural-language fallback parser when Gemini is unconfigured,
-    rate-limited, or unavailable. Never invents coordinates or confirmed facts.
-    """
-    lower = report_text.lower()
-    incident_type = "flood"
-    for candidate in ("flood", "landslide", "cyclone", "earthquake", "bridge_collapse", "fire"):
-        if candidate.replace("_", " ") in lower or candidate in lower:
-            incident_type = candidate
-            break
+_MIN_INCIDENT_TITLE_LEN = 5
+_MAX_PROMPT_CACHE_SIZE = 256
 
-    severity = 3
-    if any(w in lower for w in ("critical", "catastrophic", "severe", "submerged", "cut off", "stranded", "emergency", "urgent")):
-        severity = 5
-    elif any(w in lower for w in ("high", "serious", "rising rapidly", "major")):
-        severity = 4
+_KNOWN_CENTRES: dict[str, str] = {
+    "majuli": "Majuli Riverbank Relief Camp",
+    "barpeta": "Barpeta Flood Relief Shelter",
+    "dhemaji": "Dhemaji Primary School Shelter",
+    "morigaon": "Morigaon Community Centre",
+}
 
-    known_centres = {
-        "majuli": "Majuli Riverbank Relief Camp",
-        "barpeta": "Barpeta Flood Relief Shelter",
-        "dhemaji": "Dhemaji Primary School Shelter",
-        "morigaon": "Morigaon Community Centre",
-    }
-    affected_locs = [name for key, name in known_centres.items() if key in lower]
-    area = ", ".join(affected_locs) if affected_locs else "Unresolved geographical area (location confirmation required)"
+_FALLBACK_ITEM_PATTERNS: tuple[tuple[str, str, str, str], ...] = (
+    ("ITEM-WAT", "Clean Drinking Water (20L Jerrycan)", "jerrycans", r"(\d+)\s*(?:jerrycans?|liters?|litres?|water)"),
+    ("ITEM-MED", "Trauma & Cholera Medical Kits", "kits", r"(\d+)\s*(?:medical\s*kits?|trauma\s*kits?|medicines?|kits?)"),
+    ("ITEM-FOOD", "High-Energy Ration Packs", "packs", r"(\d+)\s*(?:ration\s*packs?|food\s*packs?|meals?|packs?)"),
+    ("ITEM-SHLT", "Waterproof Family Tarpaulin Shelters", "units", r"(\d+)\s*(?:tarpaulins?|shelters?|tents?)"),
+    ("ITEM-PWR", "Portable Emergency Generators", "units", r"(\d+)\s*(?:generators?|power\s*units?)"),
+    ("ITEM-SAN", "Water Purification & Hygiene Kits", "kits", r"(\d+)\s*(?:hygiene\s*kits?|sanitation\s*kits?|purification)"),
+)
 
-    item_patterns = [
-        ("ITEM-WAT", "Clean Drinking Water (20L Jerrycan)", "jerrycans", r"(\d+)\s*(?:jerrycans?|liters?|litres?|water)"),
-        ("ITEM-MED", "Trauma & Cholera Medical Kits", "kits", r"(\d+)\s*(?:medical\s*kits?|trauma\s*kits?|medicines?|kits?)"),
-        ("ITEM-FOOD", "High-Energy Ration Packs", "packs", r"(\d+)\s*(?:ration\s*packs?|food\s*packs?|meals?|packs?)"),
-        ("ITEM-SHLT", "Waterproof Family Tarpaulin Shelters", "units", r"(\d+)\s*(?:tarpaulins?|shelters?|tents?)"),
-        ("ITEM-PWR", "Portable Emergency Generators", "units", r"(\d+)\s*(?:generators?|power\s*units?)"),
-        ("ITEM-SAN", "Water Purification & Hygiene Kits", "kits", r"(\d+)\s*(?:hygiene\s*kits?|sanitation\s*kits?|purification)"),
-    ]
 
+def _extract_fallback_needs(lower: str, default_centre: str | None) -> list[ParsedNeedItem]:
     extracted: list[ParsedNeedItem] = []
-    for code, name, unit, pattern in item_patterns:
+    for code, name, unit, pattern in _FALLBACK_ITEM_PATTERNS:
         match = re.search(pattern, lower)
         if match:
             qty = max(1, min(100_000, int(match.group(1))))
@@ -78,7 +63,7 @@ def _deterministic_parse_incident_report(report_text: str) -> ParsedIncidentNeed
                     item_name=name,
                     quantity=qty,
                     unit=unit,
-                    target_centre_name=affected_locs[0] if len(affected_locs) == 1 else None,
+                    target_centre_name=default_centre,
                     confidence_note="Extracted deterministically via keyword/quantity match (fallback parser)",
                 )
             )
@@ -89,10 +74,29 @@ def _deterministic_parse_incident_report(report_text: str) -> ParsedIncidentNeed
                     item_name=name,
                     quantity=None,
                     unit=unit,
-                    target_centre_name=affected_locs[0] if len(affected_locs) == 1 else None,
+                    target_centre_name=default_centre,
                     confidence_note="Item mentioned without explicit quantity; clarification required",
                 )
             )
+    return extracted
+
+
+def _deterministic_parse_incident_report(report_text: str) -> ParsedIncidentNeeds:
+    """Deterministic fallback parser when Gemini is unconfigured or unavailable."""
+    lower = report_text.lower()
+    incident_type = next(
+        (c for c in ("flood", "landslide", "cyclone", "earthquake", "bridge_collapse", "fire") if c.replace("_", " ") in lower or c in lower),
+        "flood",
+    )
+    severity = 3
+    if any(w in lower for w in ("critical", "catastrophic", "severe", "submerged", "cut off", "stranded", "emergency", "urgent")):
+        severity = 5
+    elif any(w in lower for w in ("high", "serious", "rising rapidly", "major")):
+        severity = 4
+
+    affected_locs = [name for key, name in _KNOWN_CENTRES.items() if key in lower]
+    area = ", ".join(affected_locs) if affected_locs else "Unresolved geographical area (location confirmation required)"
+    extracted = _extract_fallback_needs(lower, affected_locs[0] if len(affected_locs) == 1 else None)
 
     missing: list[str] = []
     if not affected_locs:
@@ -107,7 +111,7 @@ def _deterministic_parse_incident_report(report_text: str) -> ParsedIncidentNeed
 
     first_sentence = report_text.strip().split(".")[0][:140]
     return ParsedIncidentNeeds(
-        incident_name=first_sentence if len(first_sentence) >= 5 else "Field Emergency Report (Deterministic Parse)",
+        incident_name=first_sentence if len(first_sentence) >= _MIN_INCIDENT_TITLE_LEN else "Field Emergency Report (Deterministic Parse)",
         incident_type=incident_type,
         recommended_severity=severity,
         geographical_area=area,
@@ -119,7 +123,7 @@ def _deterministic_parse_incident_report(report_text: str) -> ParsedIncidentNeed
     )
 
 
-class GeminiApiFailure(RuntimeError):
+class GeminiApiError(RuntimeError):
     """Classified non-retryable Gemini SDK error (auth, quota, timeout, malformed output)."""
 
     def __init__(self, category: str, message: str) -> None:
@@ -167,7 +171,7 @@ class GeminiLogisticsGateway:
     def _cache_set(self, key: str, val: GeminiCallResult) -> None:
         if self._client_factory is not None or not val.success:
             return
-        if len(self._prompt_cache) >= 256:
+        if len(self._prompt_cache) >= _MAX_PROMPT_CACHE_SIZE:
             oldest = next(iter(self._prompt_cache))
             self._prompt_cache.pop(oldest, None)
         self._prompt_cache[key] = (time.monotonic(), val)
@@ -198,32 +202,34 @@ class GeminiLogisticsGateway:
         """Return (category, allow_models_fallback_if_from_interactions)."""
         text = str(exc).lower()
         name = type(exc).__name__.lower()
-
-        if any(k in text for k in ("401", "403", "api_key_invalid", "api key not valid", "permission_denied", "unauthenticated")):
-            return "auth_error", False
-        if any(k in text for k in ("429", "resource_exhausted", "quota", "rate limit", "rate_limit")):
-            return "rate_limit", False
         if isinstance(exc, TimeoutError) or "timeout" in name or "timed out" in text or "deadline" in text:
             return "timeout", False
         if isinstance(exc, ValidationError) or "json" in name:
             return "malformed_output", False
-        if any(k in text for k in ("503", "service_unavailable", "unavailable", "high demand", "overloaded")):
-            return "service_unavailable", False
-        if any(
-            k in text
-            for k in (
-                "not found",
-                "404",
-                "501",
-                "unsupported",
-                "no longer supported",
-                "legacy interactions",
-                "upgrade your google-genai",
-                "not implemented",
-                "attribute",
-            )
-        ):
-            return "unsupported_interactions", True
+
+        rules: tuple[tuple[str, bool, tuple[str, ...]], ...] = (
+            ("auth_error", False, ("401", "403", "api_key_invalid", "api key not valid", "permission_denied", "unauthenticated")),
+            ("rate_limit", False, ("429", "resource_exhausted", "quota", "rate limit", "rate_limit")),
+            ("service_unavailable", False, ("503", "service_unavailable", "unavailable", "high demand", "overloaded")),
+            (
+                "unsupported_interactions",
+                True,
+                (
+                    "not found",
+                    "404",
+                    "501",
+                    "unsupported",
+                    "no longer supported",
+                    "legacy interactions",
+                    "upgrade your google-genai",
+                    "not implemented",
+                    "attribute",
+                ),
+            ),
+        )
+        for category, allow_compat, keywords in rules:
+            if any(k in text for k in keywords):
+                return category, allow_compat
         return "api_error", False
 
     def extract_structured_incident(self, report_text: str) -> GeminiCallResult:
@@ -256,7 +262,7 @@ class GeminiLogisticsGateway:
             used_model = settings.gemini_model
             try:
                 parsed, api_mode = self._call_structured(client, settings.gemini_model, prompt, ParsedIncidentNeeds)
-            except GeminiApiFailure as exc:
+            except GeminiApiError as exc:
                 fallback_model = settings.gemini_fallback_model.strip()
                 if (
                     exc.category == "service_unavailable"
@@ -319,7 +325,7 @@ class GeminiLogisticsGateway:
             except Exception as exc:  # noqa: BLE001 - inspect SDK compatibility error before routing
                 cat, allow_compat = self._classify_exception(exc)
                 if not allow_compat:
-                    raise GeminiApiFailure(cat, self._sanitize_error(exc)) from exc
+                    raise GeminiApiError(cat, self._sanitize_error(exc)) from exc
 
         from google.genai import types  # type: ignore
 
@@ -335,7 +341,7 @@ class GeminiLogisticsGateway:
             )
         except Exception as exc:  # noqa: BLE001
             cat, _ = self._classify_exception(exc)
-            raise GeminiApiFailure(cat, self._sanitize_error(exc)) from exc
+            raise GeminiApiError(cat, self._sanitize_error(exc)) from exc
 
         if getattr(response, "parsed", None) is not None:
             parsed = response.parsed
@@ -396,7 +402,7 @@ class GeminiLogisticsGateway:
                 except Exception as exc:  # noqa: BLE001 - inspect SDK compatibility error before routing
                     cat, allow_compat = self._classify_exception(exc)
                     if not allow_compat:
-                        raise GeminiApiFailure(cat, self._sanitize_error(exc)) from exc
+                        raise GeminiApiError(cat, self._sanitize_error(exc)) from exc
 
             used_model = settings.gemini_model
             try:

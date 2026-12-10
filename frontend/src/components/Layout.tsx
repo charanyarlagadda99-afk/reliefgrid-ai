@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import { NavLink } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { apiFetch, HealthStatus } from "@/api/client";
+import { AuthLoginModal } from "@/components/AuthLoginModal";
 import { ReliefGridLogo } from "@/components/ReliefGridLogo";
 import { Button, StatusBadge } from "@/components/ui/primitives";
 import { useOperationalContext } from "@/context/OperationalContext";
@@ -54,11 +55,6 @@ const NAV_GROUPS = [
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
-  const [loginUsername, setLoginUsername] = useState("");
-  const [loginPassword, setLoginPassword] = useState("");
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loginPending, setLoginPending] = useState(false);
-  const usernameInputRef = useRef<HTMLInputElement | null>(null);
 
   const queryClient = useQueryClient();
   const {
@@ -85,40 +81,6 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
       queryClient.invalidateQueries();
     },
   });
-
-  useEffect(() => {
-    if (loginOpen) {
-      usernameInputRef.current?.focus();
-    }
-  }, [loginOpen]);
-
-  useEffect(() => {
-    if (!loginOpen) return;
-    const onKeyDown = (evt: KeyboardEvent) => {
-      if (evt.key === "Escape") {
-        setLoginOpen(false);
-        document.getElementById("sign-in-trigger-btn")?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [loginOpen]);
-
-  const handleLoginSubmit = async (evt: React.FormEvent) => {
-    evt.preventDefault();
-    setLoginError(null);
-    setLoginPending(true);
-    try {
-      await loginWithCredentials(loginUsername.trim(), loginPassword);
-      setLoginPassword("");
-      setLoginOpen(false);
-      document.getElementById("main-content")?.focus();
-    } catch (err) {
-      setLoginError(err instanceof Error ? err.message : "Authentication failed.");
-    } finally {
-      setLoginPending(false);
-    }
-  };
 
   const isReadOnlyDeployment = Boolean(authSession?.read_only_mode);
   const authRequired = Boolean(authSession?.auth_required);
@@ -334,89 +296,16 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           </div>
         </header>
 
-        {loginOpen && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-            role="presentation"
-          >
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="auth-dialog-title"
-              className="w-full max-w-sm rounded-[var(--rg-radius-lg)] border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-5 shadow-lg"
-            >
-              <div className="flex items-center justify-between border-b border-[var(--rg-border-default)] pb-3">
-                <h2 id="auth-dialog-title" className="text-sm font-semibold text-[var(--rg-text-primary)]">
-                  Operator / Admin Sign In
-                </h2>
-                <button
-                  type="button"
-                  aria-label="Close sign in dialog"
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded p-2 text-[var(--rg-text-secondary)] hover:bg-[var(--rg-bg-subtle)]"
-                  onClick={() => {
-                    setLoginOpen(false);
-                    document.getElementById("sign-in-trigger-btn")?.focus();
-                  }}
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-              <form onSubmit={handleLoginSubmit} className="mt-4 space-y-3">
-                <div>
-                  <label htmlFor="auth-username" className="block text-xs font-medium text-[var(--rg-text-secondary)]">
-                    Operator / Admin Username
-                  </label>
-                  <input
-                    ref={usernameInputRef}
-                    id="auth-username"
-                    type="text"
-                    required
-                    autoComplete="username"
-                    value={loginUsername}
-                    onChange={(e) => setLoginUsername(e.target.value)}
-                    placeholder="operator@reliefgrid.local"
-                    className="mt-1 w-full rounded-[var(--rg-radius-sm)] border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] px-2.5 py-2 text-xs text-[var(--rg-text-primary)]"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="auth-password" className="block text-xs font-medium text-[var(--rg-text-secondary)]">
-                    Passphrase
-                  </label>
-                  <input
-                    id="auth-password"
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    className="mt-1 w-full rounded-[var(--rg-radius-sm)] border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] px-2.5 py-2 text-xs text-[var(--rg-text-primary)]"
-                  />
-                </div>
-                {loginError && (
-                  <div role="alert" className="rounded bg-[var(--rg-status-critical-bg)] px-2.5 py-2 text-xs text-[var(--rg-status-critical)]">
-                    {loginError}
-                  </div>
-                )}
-                <div className="flex justify-end gap-2 pt-1">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setLoginOpen(false);
-                      document.getElementById("sign-in-trigger-btn")?.focus();
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                  <Button type="submit" size="sm" disabled={loginPending}>
-                    {loginPending ? "Signing In..." : "Sign In"}
-                  </Button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
+        <AuthLoginModal
+          open={loginOpen}
+          onClose={() => {
+            setLoginOpen(false);
+            document.getElementById("sign-in-trigger-btn")?.focus();
+          }}
+          onAuthenticate={async (username, password) => {
+            await loginWithCredentials(username, password);
+          }}
+        />
 
         <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
           {liveAnnouncement}

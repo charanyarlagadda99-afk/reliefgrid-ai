@@ -19,6 +19,13 @@ class OperationalWebSocketManager:
     def disconnect(self, websocket: WebSocket) -> None:
         self._connections.discard(websocket)
 
+    async def _send_safe(self, websocket: WebSocket, message: dict[str, Any]) -> bool:
+        try:
+            await websocket.send_json(message)
+        except (WebSocketDisconnect, RuntimeError, OSError):
+            return False
+        return True
+
     async def broadcast(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         if not self._connections:
             return
@@ -27,12 +34,7 @@ class OperationalWebSocketManager:
             "payload": payload or {},
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
-        stale: list[WebSocket] = []
-        for ws in list(self._connections):
-            try:
-                await ws.send_json(message)
-            except (WebSocketDisconnect, RuntimeError, OSError):
-                stale.append(ws)
+        stale = [ws for ws in list(self._connections) if not await self._send_safe(ws, message)]
         for ws in stale:
             self.disconnect(ws)
 

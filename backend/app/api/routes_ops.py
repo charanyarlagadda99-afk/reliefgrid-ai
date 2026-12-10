@@ -317,6 +317,69 @@ async def create_incident(
     return {"id": inc.id, "incident_code": inc.incident_code, "status": inc.status}
 
 
+def _create_incident_from_parsed(
+    db: DbSession,
+    req: NaturalLanguageReportRequest,
+    parsed: Any,
+    centres: list[ReliefCentre],
+    target_default: ReliefCentre | None,
+) -> int:
+    center_lat = req.confirmed_lat if req.confirmed_lat is not None else target_default.latitude  # type: ignore[union-attr]
+    center_lon = req.confirmed_lon if req.confirmed_lon is not None else target_default.longitude  # type: ignore[union-attr]
+    items = {i.code: i for i in db.scalars(select(SupplyItem)).all()}
+    inc = Incident(
+        incident_code=f"INC-{uuid.uuid4().hex[:8].upper()}",
+        name=parsed.incident_name,
+        incident_type=parsed.incident_type,
+        severity=parsed.recommended_severity,
+        description=req.report_text,
+        geographical_area=parsed.geographical_area,
+        center_lat=center_lat,
+        center_lon=center_lon,
+        status="detected",
+        data_source="user_observation",
+        verification_status="unverified",
+    )
+    db.add(inc)
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+    added_keys: set[tuple[int, int]] = set()
+    if target_default is not None:
+        for need in parsed.extracted_needs:
+            if not need.quantity or not need.item_code or need.item_code not in items:
+                continue
+            target_rc = next(
+                (c for c in centres if need.target_centre_name and need.target_centre_name.lower() in c.name.lower()),
+                target_default,
+            )
+            key = (target_rc.id, items[need.item_code].id)
+            if key in added_keys:
+                continue
+            added_keys.add(key)
+            item = items[need.item_code]
+            db.add(
+                SupplyRequirement(
+                    incident_id=inc.id,
+                    relief_centre_id=target_rc.id,
+                    item_id=item.id,
+                    required_quantity=need.quantity,
+                    allocated_quantity=0,
+                    delivered_quantity=0,
+                    remaining_quantity=need.quantity,
+                    unit=item.unit,
+                    required_by_time=now + timedelta(hours=12),
+                    waiting_since=now,
+                    status="pending",
+                    data_source="user_observation",
+                    verification_status="unverified",
+                )
+            )
+    db.flush()
+    recompute_incident_priorities(db, inc.id)
+    return inc.id
+
+
 @router.post("/incidents/parse-report", response_model=ParseReportResponse)
 async def parse_natural_language_report(
     req: NaturalLanguageReportRequest,
@@ -379,63 +442,8 @@ async def parse_natural_language_report(
                     "coordinates were confirmed. Select a relief centre or supply coordinates explicitly."
                 ),
             )
-
         target_default = confirmed_centre or (matched_centres[0] if matched_centres else None)
-        center_lat = req.confirmed_lat if req.confirmed_lat is not None else target_default.latitude  # type: ignore[union-attr]
-        center_lon = req.confirmed_lon if req.confirmed_lon is not None else target_default.longitude  # type: ignore[union-attr]
-        items = {i.code: i for i in db.scalars(select(SupplyItem)).all()}
-        inc = Incident(
-            incident_code=f"INC-{uuid.uuid4().hex[:8].upper()}",
-            name=parsed.incident_name,
-            incident_type=parsed.incident_type,
-            severity=parsed.recommended_severity,
-            description=req.report_text,
-            geographical_area=parsed.geographical_area,
-            center_lat=center_lat,
-            center_lon=center_lon,
-            status="detected",
-            data_source="user_observation",
-            verification_status="unverified",
-        )
-        db.add(inc)
-        db.flush()
-        now = datetime.now(timezone.utc)
-        added_keys: set[tuple[int, int]] = set()
-        if target_default is not None:
-            for need in parsed.extracted_needs:
-                if not need.quantity or not need.item_code or need.item_code not in items:
-                    continue
-                target_rc = target_default
-                if need.target_centre_name:
-                    for c in centres:
-                        if need.target_centre_name.lower() in c.name.lower():
-                            target_rc = c
-                            break
-                key = (target_rc.id, items[need.item_code].id)
-                if key in added_keys:
-                    continue
-                added_keys.add(key)
-                item = items[need.item_code]
-                db.add(
-                    SupplyRequirement(
-                        incident_id=inc.id,
-                        relief_centre_id=target_rc.id,
-                        item_id=item.id,
-                        required_quantity=need.quantity,
-                        allocated_quantity=0,
-                        delivered_quantity=0,
-                        remaining_quantity=need.quantity,
-                        unit=item.unit,
-                        required_by_time=now + timedelta(hours=12),
-                        waiting_since=now,
-                        status="pending",
-                        data_source="user_observation",
-                        verification_status="unverified",
-                    )
-                )
-        db.flush()
-        recompute_incident_priorities(db, inc.id)
-        created_id = inc.id
+        created_id = _create_incident_from_parsed(db, req, parsed, centres, target_default)
 
     db.commit()
     if created_id:

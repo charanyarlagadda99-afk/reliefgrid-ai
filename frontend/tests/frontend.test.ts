@@ -163,11 +163,11 @@ test("StatusBadge non-color indicators and form error ARIA semantics exist in UI
   assert.match(primitives, /<OctagonAlert/);
   assert.match(primitives, /<CheckCircle2/);
 
-  const incidentsPage = fs.readFileSync(path.join(SRC_DIR, "pages/IncidentsNeedsPage.tsx"), "utf-8");
-  assert.match(incidentsPage, /aria-invalid=/);
-  assert.match(incidentsPage, /aria-describedby=/);
-  assert.match(incidentsPage, /id="parse-report-error"/);
-  assert.match(incidentsPage, /role="alert"/);
+  const intakePanel = fs.readFileSync(path.join(SRC_DIR, "components/NlIntakePanel.tsx"), "utf-8");
+  assert.match(intakePanel, /aria-invalid=/);
+  assert.match(intakePanel, /aria-describedby=/);
+  assert.match(intakePanel, /id="parse-report-error"/);
+  assert.match(intakePanel, /role="alert"/);
 });
 
 test("Serverless hybrid realtime sync resolves WebSocket URLs and includes durable DB cursor fallback", () => {
@@ -207,7 +207,24 @@ test("apiFetch sends credentials and injects X-CSRF-Token on mutating requests w
     globalThis.fetch = origFetch;
   }
 
-  const layout = fs.readFileSync(path.join(SRC_DIR, "components/Layout.tsx"), "utf-8");
-  assert.match(layout, /role="dialog"/);
-  assert.match(layout, /Operator \/ Admin Sign In/);
+  const authModal = fs.readFileSync(path.join(SRC_DIR, "components/AuthLoginModal.tsx"), "utf-8");
+  assert.match(authModal, /role="dialog"/);
+  assert.match(authModal, /Operator \/ Admin Sign In/);
+});
+
+test("Every interactive input and select control across all pages and components has an explicit id or aria-label", () => {
+  const dirs = [path.join(SRC_DIR, "pages"), path.join(SRC_DIR, "components")];
+  for (const dir of dirs) {
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
+      const content = fs.readFileSync(path.join(dir, file), "utf-8");
+      const selects = content.match(/<select\b[^>]*>/g) ?? [];
+      for (const tag of selects) {
+        assert.match(tag, /\b(id|aria-label)=/, `${file}: <select> missing id or aria-label`);
+      }
+      const inputs = content.match(/<input\b[^>]*>/g) ?? [];
+      for (const tag of inputs) {
+        assert.match(tag, /\b(id|aria-label)=/, `${file}: <input> missing id or aria-label`);
+      }
+    }
+  }
 });

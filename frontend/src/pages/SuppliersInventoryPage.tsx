@@ -83,6 +83,7 @@ export const SuppliersInventoryPage: React.FC = () => {
                               <input
                                 type="number"
                                 min={inv.reserved_stock}
+                                aria-label={`New total stock for ${inv.item_name} at ${sup.code}`}
                                 className="w-20 rounded border border-[var(--rg-border-strong)] px-1.5 py-0.5"
                                 value={stockDraft}
                                 onChange={(e) => setStockDraft(Number(e.target.value))}

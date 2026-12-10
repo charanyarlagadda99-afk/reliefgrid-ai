@@ -96,25 +96,25 @@ export const LiveMapPage: React.FC = () => {
             <Card>
               <CardHeader title="Geospatial Layers & Legend" subtitle="Toggle visibility or click map features to inspect" />
               <div className="space-y-1.5 text-xs">
-                <label className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
+                <label htmlFor="layer-suppliers" className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
                   <span className="flex items-center"><span className="inline-block h-2.5 w-2.5 rounded-full bg-[#527B94] mr-2" />Suppliers / Warehouses</span>
-                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.suppliers} onChange={(e) => setLayers((l) => ({ ...l, suppliers: e.target.checked }))} />
+                  <input id="layer-suppliers" type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.suppliers} onChange={(e) => setLayers((l) => ({ ...l, suppliers: e.target.checked }))} />
                 </label>
-                <label className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
+                <label htmlFor="layer-centres" className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
                   <span className="flex items-center"><span className="inline-block h-2.5 w-2.5 rounded-full bg-[#B75449] mr-2" />Relief Centres</span>
-                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.centres} onChange={(e) => setLayers((l) => ({ ...l, centres: e.target.checked }))} />
+                  <input id="layer-centres" type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.centres} onChange={(e) => setLayers((l) => ({ ...l, centres: e.target.checked }))} />
                 </label>
-                <label className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
+                <label htmlFor="layer-vehicles" className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
                   <span className="flex items-center"><span className="inline-block h-2.5 w-2.5 rounded-full bg-[#4D766B] mr-2" />Simulated Vehicles</span>
-                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.vehicles} onChange={(e) => setLayers((l) => ({ ...l, vehicles: e.target.checked }))} />
+                  <input id="layer-vehicles" type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.vehicles} onChange={(e) => setLayers((l) => ({ ...l, vehicles: e.target.checked }))} />
                 </label>
-                <label className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
+                <label htmlFor="layer-routes" className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
                   <span className="flex items-center"><span className="inline-block h-0.5 w-4 bg-[#344F5B] mr-2 align-middle" />Active Mission Routes</span>
-                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.routes} onChange={(e) => setLayers((l) => ({ ...l, routes: e.target.checked }))} />
+                  <input id="layer-routes" type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.routes} onChange={(e) => setLayers((l) => ({ ...l, routes: e.target.checked }))} />
                 </label>
-                <label className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
+                <label htmlFor="layer-roads" className="flex min-h-[28px] items-center justify-between gap-2 cursor-pointer">
                   <span className="flex items-center"><span className="inline-block h-0.5 w-4 bg-[#B9864D] mr-2 align-middle" />Road Network & Hazards</span>
-                  <input type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.roads} onChange={(e) => setLayers((l) => ({ ...l, roads: e.target.checked }))} />
+                  <input id="layer-roads" type="checkbox" className="h-6 w-6 shrink-0 accent-[var(--rg-accent-primary)]" checked={layers.roads} onChange={(e) => setLayers((l) => ({ ...l, roads: e.target.checked }))} />
                 </label>
                 <div className="pt-1 text-[11px] text-[var(--rg-text-muted)]">
                   <span className="inline-block h-0.5 w-4 bg-[#B75449] mr-2 align-middle" />Confirmed Road Closures render dashed terracotta
@@ -147,9 +147,12 @@ export const LiveMapPage: React.FC = () => {
             <Card>
               <CardHeader title="Route & Alternative Explorer" subtitle="Evaluates live closures & hazards" />
               <div className="space-y-2.5 text-xs">
-                <label className="block">
-                  <span className="font-medium">Origin Node</span>
+                <div>
+                  <label htmlFor="route-origin-node" className="block font-medium">
+                    Origin Node
+                  </label>
                   <select
+                    id="route-origin-node"
                     className="mt-1 w-full rounded border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-1.5"
                     value={originNodeId}
                     onChange={(e) => setOriginNodeId(e.target.value)}
@@ -161,10 +164,13 @@ export const LiveMapPage: React.FC = () => {
                       </option>
                     ))}
                   </select>
-                </label>
-                <label className="block">
-                  <span className="font-medium">Destination Node</span>
+                </div>
+                <div>
+                  <label htmlFor="route-dest-node" className="block font-medium">
+                    Destination Node
+                  </label>
                   <select
+                    id="route-dest-node"
                     className="mt-1 w-full rounded border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-1.5"
                     value={destNodeId}
                     onChange={(e) => setDestNodeId(e.target.value)}
@@ -176,10 +182,13 @@ export const LiveMapPage: React.FC = () => {
                       </option>
                     ))}
                   </select>
-                </label>
-                <label className="block">
-                  <span className="font-medium">Mode</span>
+                </div>
+                <div>
+                  <label htmlFor="route-mode-select" className="block font-medium">
+                    Mode
+                  </label>
                   <select
+                    id="route-mode-select"
                     className="mt-1 w-full rounded border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-1.5"
                     value={mode}
                     onChange={(e) => setMode(e.target.value as "road" | "waterway")}
@@ -187,7 +196,7 @@ export const LiveMapPage: React.FC = () => {
                     <option value="road">Wheeled Road Fleet</option>
                     <option value="waterway">Waterway Rescue Boat</option>
                   </select>
-                </label>
+                </div>
                 <Button
                   size="sm"
                   className="w-full"

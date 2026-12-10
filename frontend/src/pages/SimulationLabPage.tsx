@@ -2,54 +2,16 @@ import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   apiFetch,
+  DisruptionResult,
   ReliefCentreRecord,
   RoadNetworkData,
   SupplierRecord,
   SupplyItemRecord,
   VehicleRecord,
 } from "@/api/client";
-import { Button, Card, CardHeader, ProvenanceTag, StatusBadge } from "@/components/ui/primitives";
+import { DisruptionDiffPanel } from "@/components/DisruptionDiffPanel";
+import { Button, Card, CardHeader, ProvenanceTag } from "@/components/ui/primitives";
 import { useOperationalContext } from "@/context/OperationalContext";
-
-interface DisruptionResult {
-  duplicate_ignored?: boolean;
-  message?: string;
-  plan_version?: number;
-  affected_missions?: string[];
-  notes?: string[];
-  inventory_discrepancy?: {
-    supplier_code: string;
-    item_code: string;
-    reported_physical_stock: number;
-    protected_in_transit_reserved: number;
-    shortfall_gap: number;
-    message: string;
-  } | null;
-  replan_explanation?: string;
-  explanation_fallback_used?: boolean;
-  comparison?: {
-    has_comparison: boolean;
-    old_version?: number;
-    new_version?: number;
-    old_summary?: string;
-    new_summary?: string;
-    modified_missions?: Array<{
-      mission_code: string;
-      centre_code: string;
-      old_status: string;
-      new_status: string;
-      old_distance_km: number;
-      new_distance_km: number;
-      old_eta_min: number;
-      new_eta_min: number;
-      old_vehicle: string | null;
-      new_vehicle: string | null;
-      reason: string;
-    }>;
-    preserved_missions?: Array<{ mission_code: string }>;
-    lifecycle_transitions?: Array<{ mission_code: string; from_status: string; to_status: string }>;
-  };
-}
 
 export const SimulationLabPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -157,58 +119,7 @@ export const SimulationLabPage: React.FC = () => {
         </div>
       )}
 
-      {/* Prominent Before/After Outcome Panel */}
-      {lastResult && (
-        <Card className="border-[var(--rg-accent-primary)]">
-          <CardHeader
-            title="Disruption & Surgical Replan Diff"
-            action={
-              lastResult.plan_version ? <StatusBadge status={`Plan v${lastResult.plan_version}`} tone="info" /> : null
-            }
-          />
-          <div className="space-y-2.5 text-xs">
-            {lastResult.replan_explanation && <p className="font-medium">{lastResult.replan_explanation}</p>}
-            {lastResult.inventory_discrepancy && (
-              <div className="rounded border border-[var(--rg-status-critical)] bg-[var(--rg-status-critical-bg)] p-2.5 text-[var(--rg-status-critical)]">
-                <div className="font-semibold">Protected In-Transit Discrepancy Flagged</div>
-                <div>{lastResult.inventory_discrepancy.message}</div>
-              </div>
-            )}
-            {lastResult.notes?.length ? (
-              <ul className="list-disc pl-4 text-[var(--rg-text-secondary)]">
-                {lastResult.notes.map((n, i) => (
-                  <li key={i}>{n}</li>
-                ))}
-              </ul>
-            ) : null}
-            {lastResult.comparison?.has_comparison && (
-              <div className="rounded bg-[var(--rg-bg-subtle)] p-3 space-y-1.5">
-                <div className="font-semibold">
-                  Before vs After Plan Comparison: v{lastResult.comparison.old_version} → v
-                  {lastResult.comparison.new_version}
-                </div>
-                <div className="flex flex-wrap gap-4 text-[var(--rg-text-secondary)]">
-                  <span>Preserved: {lastResult.comparison.preserved_missions?.length ?? 0}</span>
-                  <span>Disruption-modified: {lastResult.comparison.modified_missions?.length ?? 0}</span>
-                  <span>
-                    Pre-disruption lifecycle transitions: {lastResult.comparison.lifecycle_transitions?.length ?? 0}
-                  </span>
-                </div>
-                {(lastResult.comparison.modified_missions ?? []).map((m) => (
-                  <div
-                    key={m.mission_code}
-                    className="rounded border border-[var(--rg-border-default)] bg-[var(--rg-bg-pure)] p-2 font-mono text-[11px]"
-                  >
-                    {m.mission_code} ({m.centre_code}): {m.old_status}→{m.new_status} · Route {m.old_distance_km}km→
-                    {m.new_distance_km}km · ETA {m.old_eta_min}m→{m.new_eta_min}m · Vehicle {m.old_vehicle ?? "none"}→
-                    {m.new_vehicle ?? "none"} · {m.reason}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
+      {lastResult && <DisruptionDiffPanel result={lastResult} />}
 
       {/* Disruption Injectors */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -408,9 +319,12 @@ export const SimulationLabPage: React.FC = () => {
             subtitle="Updates road hazard level and weather caution factor (simulated_event) and re-evaluates affected routes"
           />
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-5 text-xs items-end">
-            <label className="sm:col-span-2 block">
-              <span className="font-medium">Road Segment</span>
+            <div className="sm:col-span-2">
+              <label htmlFor="hazard-road-segment" className="block font-medium">
+                Road Segment
+              </label>
               <select
+                id="hazard-road-segment"
                 className="mt-1 w-full rounded border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-1.5"
                 value={hazardEdge}
                 onChange={(e) => setHazardEdge(e.target.value)}
@@ -421,10 +335,13 @@ export const SimulationLabPage: React.FC = () => {
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="block">
-              <span className="font-medium">Hazard Level</span>
+            </div>
+            <div>
+              <label htmlFor="hazard-level-select" className="block font-medium">
+                Hazard Level
+              </label>
               <select
+                id="hazard-level-select"
                 className="mt-1 w-full rounded border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-1.5"
                 value={hazardLevel}
                 onChange={(e) => setHazardLevel(e.target.value)}
@@ -434,10 +351,13 @@ export const SimulationLabPage: React.FC = () => {
                 <option value="high">high</option>
                 <option value="critical">critical</option>
               </select>
-            </label>
-            <label className="block">
-              <span className="font-medium">Caution Factor</span>
+            </div>
+            <div>
+              <label htmlFor="hazard-caution-factor" className="block font-medium">
+                Caution Factor
+              </label>
               <input
+                id="hazard-caution-factor"
                 type="number"
                 step="0.1"
                 min={1.0}
@@ -446,7 +366,7 @@ export const SimulationLabPage: React.FC = () => {
                 value={hazardFactor}
                 onChange={(e) => setHazardFactor(Number(e.target.value))}
               />
-            </label>
+            </div>
             <Button
               size="sm"
               disabled={!activeIncidentId || runAction.isPending}
@@ -467,15 +387,18 @@ export const SimulationLabPage: React.FC = () => {
               Inject Hazard & Replan
             </Button>
           </div>
-          <label className="mt-2 block text-xs">
-            <span className="font-medium">Hazard Description</span>
+          <div className="mt-2 text-xs">
+            <label htmlFor="hazard-description-input" className="block font-medium">
+              Hazard Description
+            </label>
             <input
+              id="hazard-description-input"
               type="text"
               className="mt-1 w-full rounded border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-1.5"
               value={hazardType}
               onChange={(e) => setHazardType(e.target.value)}
             />
-          </label>
+          </div>
         </Card>
       </div>
     </div>

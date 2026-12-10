@@ -176,13 +176,38 @@ class GoogleSemanticMatcher:
         self._client_factory = client_factory
         self._vector_cache: dict[str, list[float]] = {}
 
+    def _build_embedding_client(self, api_key: str, timeout_ms: int) -> Any:
+        if self._client_factory is not None:
+            return self._client_factory(api_key, timeout_ms)
+        from google import genai  # type: ignore
+        from google.genai import types  # type: ignore
+
+        return genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=timeout_ms))
+
+    def _fetch_missing_vectors(self, missing_texts: list[str], model: str, api_key: str, timeout_seconds: float) -> list[list[float]] | None:
+        try:
+            timeout_ms = max(1000, int(timeout_seconds * 1000))
+            client = self._build_embedding_client(api_key, timeout_ms)
+            res = client.models.embed_content(model=model, contents=missing_texts)
+            embs = getattr(res, "embeddings", None) or []
+            if len(embs) != len(missing_texts):
+                return None
+            vecs = [list(getattr(emb_obj, "values", None) or []) for emb_obj in embs]
+            return vecs if all(vecs) else None
+        except (RuntimeError, ValueError, TypeError, AttributeError, OSError) as exc:
+            log_operational_event(
+                "gemini_embedding_fallback",
+                error=redact_secrets(f"{type(exc).__name__}: {exc}")[:180],
+            )
+            return None
+
     def _embed_batch(self, texts: list[str]) -> tuple[list[list[float]] | None, str]:
         settings = get_settings()
         if not settings.gemini_configured or not texts:
             return None, "lexical_fallback"
 
-        missing_indices = []
-        missing_texts = []
+        missing_indices: list[tuple[int, str]] = []
+        missing_texts: list[str] = []
         results: list[list[float] | None] = [None] * len(texts)
         for idx, txt in enumerate(texts):
             key = hashlib.sha256(f"{settings.gemini_embedding_model}:{txt}".encode()).hexdigest()
@@ -194,38 +219,18 @@ class GoogleSemanticMatcher:
                 missing_texts.append(txt)
 
         if missing_texts:
-            try:
-                timeout_ms = max(1000, int(settings.gemini_timeout_seconds * 1000))
-                if self._client_factory is not None:
-                    client = self._client_factory(settings.gemini_api_key, timeout_ms)
-                else:
-                    from google import genai  # type: ignore
-                    from google.genai import types  # type: ignore
-
-                    client = genai.Client(
-                        api_key=settings.gemini_api_key,
-                        http_options=types.HttpOptions(timeout=timeout_ms),
-                    )
-                res = client.models.embed_content(
-                    model=settings.gemini_embedding_model,
-                    contents=missing_texts,
-                )
-                embs = getattr(res, "embeddings", None) or []
-                if len(embs) != len(missing_texts):
-                    return None, "lexical_fallback"
-                for (orig_idx, key), emb_obj in zip(missing_indices, embs, strict=True):
-                    vec = list(getattr(emb_obj, "values", None) or [])
-                    if not vec:
-                        return None, "lexical_fallback"
-                    if len(self._vector_cache) < 512:
-                        self._vector_cache[key] = vec
-                    results[orig_idx] = vec
-            except (RuntimeError, ValueError, TypeError, AttributeError, OSError) as exc:
-                log_operational_event(
-                    "gemini_embedding_fallback",
-                    error=redact_secrets(f"{type(exc).__name__}: {exc}")[:180],
-                )
+            fetched = self._fetch_missing_vectors(
+                missing_texts,
+                settings.gemini_embedding_model,
+                settings.gemini_api_key,
+                settings.gemini_timeout_seconds,
+            )
+            if fetched is None:
                 return None, "lexical_fallback"
+            for (orig_idx, key), vec in zip(missing_indices, fetched, strict=True):
+                if len(self._vector_cache) < 512:
+                    self._vector_cache[key] = vec
+                results[orig_idx] = vec
 
         final_vecs = [v for v in results if v is not None]
         if len(final_vecs) != len(texts):

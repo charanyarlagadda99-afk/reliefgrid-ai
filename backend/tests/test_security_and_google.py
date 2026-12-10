@@ -238,7 +238,7 @@ def test_google_translation_service_cloud_rest_and_fallbacks(monkeypatch):
 
         # 4. Cloud Translation failure falls back cleanly to Gemini Multilingual if configured
         class _FailClient(_FakeClient):
-            def post(self, url: str, **kwargs):
+            def post(self, _url: str, **_kwargs):
                 raise httpx.ConnectError("network down")
 
         class _FakeGateway:
@@ -361,7 +361,8 @@ def test_parse_report_multilingual_and_semantic_duplicate_integration(api_client
         _reset_settings(monkeypatch, GOOGLE_TRANSLATE_API_KEY="")
 
 
-def test_gemini_ttl_prompt_cache_and_copilot_max_step_synthesis(isolated_db, monkeypatch):
+@pytest.mark.usefixtures("isolated_db")
+def test_gemini_ttl_prompt_cache_and_copilot_max_step_synthesis(monkeypatch):
     _reset_settings(monkeypatch, GEMINI_API_KEY="mock-gemini-key", GEMINI_CACHE_TTL_SECONDS="300")
     try:
         gw = GeminiLogisticsGateway()
@@ -401,6 +402,7 @@ def test_gemini_ttl_prompt_cache_and_copilot_max_step_synthesis(isolated_db, mon
 
         class _MaxStepModels:
             def generate_content(self, *, model: str, contents, config=None):
+                _ = (model, contents)
                 step_models_calls.append(config)
                 has_tools = bool(getattr(config, "tools", None))
                 if has_tools:
@@ -591,9 +593,11 @@ def test_database_url_normalization_and_serverless_guard(monkeypatch):
 
 def test_websocket_origin_validation_and_events_cursor(api_client):
     # Cross-origin upgrade must fail with WebSocket 1008 policy violation
-    with pytest.raises(WebSocketDisconnect) as exc_info:
-        with api_client.websocket_connect("/ws/operations", headers={"Origin": "https://evil-attacker.example"}) as _ws:
-            pass
+    with (
+        pytest.raises(WebSocketDisconnect) as exc_info,
+        api_client.websocket_connect("/ws/operations", headers={"Origin": "https://evil-attacker.example"}) as _ws,
+    ):
+        pass
     assert exc_info.value.code == 1008
 
     # Allowed origin connects cleanly
@@ -971,7 +975,7 @@ def test_gemini_503_secondary_model_switch_and_no_retry_on_401(monkeypatch):
     calls: list[str] = []
 
     class Transient503Client:
-        class models:
+        class _Models:
             @staticmethod
             def generate_content(**kwargs):
                 m = kwargs["model"]
@@ -979,6 +983,8 @@ def test_gemini_503_secondary_model_switch_and_no_retry_on_401(monkeypatch):
                 if m == "gemini-3.5-flash-lite":
                     raise RuntimeError("503 UNAVAILABLE high demand")
                 return SimpleNamespace(parsed=None, text=valid_json)
+
+        models = _Models
 
     gw = GeminiLogisticsGateway(client_factory=lambda _k, _t=0: Transient503Client())
     res = gw.extract_structured_incident("Flood at Barpeta requesting 50 water jerrycans.")
@@ -990,11 +996,13 @@ def test_gemini_503_secondary_model_switch_and_no_retry_on_401(monkeypatch):
     auth_calls: list[str] = []
 
     class Auth401Client:
-        class models:
+        class _Models:
             @staticmethod
             def generate_content(**kwargs):
                 auth_calls.append(kwargs["model"])
                 raise RuntimeError("401 UNAUTHENTICATED API_KEY_INVALID")
+
+        models = _Models
 
     gw_auth = GeminiLogisticsGateway(client_factory=lambda _k, _t=0: Auth401Client())
     res_auth = gw_auth.extract_structured_incident("Flood at Barpeta requesting 50 water jerrycans.")

@@ -144,6 +144,70 @@ async def lifespan(the_app: FastAPI):
     yield
 
 
+def _apply_security_headers(resp: JSONResponse | Any, req_id: str, path: str) -> Any:
+    resp.headers["X-Request-ID"] = req_id
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    if path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+async def _enforce_body_limit(request: Request, max_bytes: int, req_id: str) -> JSONResponse | None:
+    if request.method not in {"POST", "PATCH", "PUT"}:
+        return None
+    content_len = request.headers.get("content-length")
+    too_large = content_len and content_len.isdigit() and int(content_len) > max_bytes
+    if not too_large:
+        too_large = len(await request.body()) > max_bytes
+    if not too_large:
+        return None
+    return _apply_security_headers(
+        JSONResponse(
+            status_code=413,
+            content={"detail": f"Request payload exceeds maximum limit ({max_bytes} bytes)."},
+        ),
+        req_id,
+        request.url.path,
+    )
+
+
+def _enforce_ai_rate_limit(
+    request: Request,
+    rate_limiter: DatabaseRateLimiter,
+    limit_per_min: int,
+    req_id: str,
+) -> JSONResponse | None:
+    if request.method != "POST" or request.url.path not in _AI_RATE_PATHS:
+        return None
+    client_ip = _resolve_client_ip(request)
+    try:
+        allowed, retry_after = rate_limiter.allow(f"{client_ip}:{request.url.path}", limit_per_min)
+    except RateLimiterUnavailableError:
+        return _apply_security_headers(
+            JSONResponse(
+                status_code=503,
+                headers={"Retry-After": "15"},
+                content={"detail": "Shared AI rate-limiter storage unavailable; AI endpoint failed closed safely."},
+            ),
+            req_id,
+            request.url.path,
+        )
+    if allowed:
+        return None
+    return _apply_security_headers(
+        JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={"detail": "AI endpoint rate limit exceeded; retry shortly."},
+        ),
+        req_id,
+        request.url.path,
+    )
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     rate_limiter = DatabaseRateLimiter(window_seconds=60)
@@ -170,16 +234,6 @@ def create_app() -> FastAPI:
         ],
     )
 
-    def _apply_headers(resp: JSONResponse | Any, req_id: str, path: str) -> Any:
-        resp.headers["X-Request-ID"] = req_id
-        resp.headers["X-Content-Type-Options"] = "nosniff"
-        resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-        if path.startswith("/api/"):
-            resp.headers["Cache-Control"] = "no-store"
-        return resp
-
     @app.middleware("http")
     async def security_and_observability_middleware(request: Request, call_next):
         cfg = get_settings()
@@ -192,67 +246,17 @@ def create_app() -> FastAPI:
 
         try:
             ensure_runtime_initialized(app)
-            # 1. Enforce bounded request body size on mutating requests (413 Payload Too Large)
-            if request.method in {"POST", "PATCH", "PUT"}:
-                content_len = request.headers.get("content-length")
-                if content_len and content_len.isdigit() and int(content_len) > cfg.max_request_body_bytes:
-                    return _apply_headers(
-                        JSONResponse(
-                            status_code=413,
-                            content={"detail": f"Request payload exceeds maximum limit ({cfg.max_request_body_bytes} bytes)."},
-                        ),
-                        req_id,
-                        request.url.path,
-                    )
-                raw_body = await request.body()
-                if len(raw_body) > cfg.max_request_body_bytes:
-                    return _apply_headers(
-                        JSONResponse(
-                            status_code=413,
-                            content={"detail": f"Request payload exceeds maximum limit ({cfg.max_request_body_bytes} bytes)."},
-                        ),
-                        req_id,
-                        request.url.path,
-                    )
-
-            # 2. Enforce shared database-backed AI endpoint rate limits (429 / fail-closed 503)
-            if request.method == "POST" and request.url.path in _AI_RATE_PATHS:
-                client_ip = _resolve_client_ip(request)
-                try:
-                    allowed, retry_after = rate_limiter.allow(
-                        f"{client_ip}:{request.url.path}", cfg.ai_rate_limit_per_minute
-                    )
-                except RateLimiterUnavailableError:
-                    return _apply_headers(
-                        JSONResponse(
-                            status_code=503,
-                            headers={"Retry-After": "15"},
-                            content={
-                                "detail": "Shared AI rate-limiter storage unavailable; AI endpoint failed closed safely."
-                            },
-                        ),
-                        req_id,
-                        request.url.path,
-                    )
-                if not allowed:
-                    return _apply_headers(
-                        JSONResponse(
-                            status_code=429,
-                            headers={"Retry-After": str(retry_after)},
-                            content={"detail": "AI endpoint rate limit exceeded; retry shortly."},
-                        ),
-                        req_id,
-                        request.url.path,
-                    )
-
+            if (body_err := await _enforce_body_limit(request, cfg.max_request_body_bytes, req_id)) is not None:
+                return body_err
+            if (rate_err := _enforce_ai_rate_limit(request, rate_limiter, cfg.ai_rate_limit_per_minute, req_id)) is not None:
+                return rate_err
             response = await call_next(request)
         finally:
             latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             request_id_var.reset(token_req)
             incident_id_var.reset(token_inc)
 
-        # 3. Security hardening headers + trace correlation
-        _apply_headers(response, req_id, request.url.path)
+        _apply_security_headers(response, req_id, request.url.path)
 
         logging.getLogger("reliefgrid").info(
             "%s %s -> %s (%.2fms)",

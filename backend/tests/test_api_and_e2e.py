@@ -61,10 +61,12 @@ def test_parse_report_with_mocked_gemini_interactions_and_rate_limit_fallback(is
 
     # Now test Gemini 429 rate-limit failure -> honest fallback without crashing
     class FailingClient:
-        class models:
+        class _Models:
             @staticmethod
             def generate_content(**_kwargs):
                 raise RuntimeError("429 RESOURCE_EXHAUSTED quota exceeded")
+
+        models = _Models
 
     rate_limited_gw = GeminiLogisticsGateway(client_factory=lambda _k: FailingClient())
     coord_rl = MultiAgentCoordinator(gateway=rate_limited_gw)

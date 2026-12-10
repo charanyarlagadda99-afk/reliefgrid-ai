@@ -158,15 +158,18 @@ export const FleetMissionsPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
-            <label className="block">
-              <span className="font-medium">Coordinator Sign-off Note</span>
+            <div>
+              <label htmlFor="delivery-signoff-note" className="block font-medium">
+                Coordinator Sign-off Note
+              </label>
               <input
+                id="delivery-signoff-note"
                 type="text"
                 className="mt-1 w-full rounded border border-[var(--rg-border-strong)] bg-[var(--rg-bg-pure)] p-1.5"
                 value={delivNotes}
                 onChange={(e) => setDelivNotes(e.target.value)}
               />
-            </label>
+            </div>
             <Button
               size="sm"
               disabled={confirmMutation.isPending}

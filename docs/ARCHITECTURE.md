@@ -10,7 +10,7 @@ backend/app/
 ├── config.py                # Pydantic Settings (POSTGRES_URL/DIRECT_URL, fail-closed auth, Google & limits)
 ├── db.py                    # SQLAlchemy 2.x engine (SQLite WAL/busy_timeout + psycopg3 -pooler NullPool)
 ├── observability.py         # Cloud Logging JSON-formatted stdout telemetry & API-key/token redaction
-├── models.py                # Normalized ORM schema (15 tables: CheckConstraints, AuthSession, RateLimitBucket)
+├── models.py                # Normalized ORM schema (18 tables: CheckConstraints, AuthSession, RateLimitBucket)
 ├── schemas.py               # Strict Pydantic v2 validation + mission state transition matrix
 ├── seed.py                  # Idempotent non-destructive scenario loader ("Operation JalSetu")
 ├── ws.py                    # Local-dev WebSocket broadcaster
@@ -30,10 +30,20 @@ backend/app/
 │   ├── allocation.py        # Priority-equity Min-Cost Max-Flow + atomic SQL reservations
 │   ├── fleet.py             # Compatibility-aware trip packing & bipartite matching
 │   ├── weather.py           # Open-Meteo adapter with timeout, failure cache, caution propagation
-│   └── replanning.py        # Mid-transit & surgical event replanner, simulation tick, reconciliation
+│   ├── plan_snapshots.py    # Versioned PlanSnapshot persistence & lifecycle-aware diff comparisons
+│   ├── mission_lifecycle.py # Dispatch orchestration, transit interpolation & delivery reconciliation
+│   └── replanning.py        # Mid-transit & surgical disruption replanner (dispatches table handlers)
 └── agents/
     ├── gemini_client.py     # google-genai SDK + TTL cache + fail-fast classification + synthesis
+    ├── copilot_tools.py     # Allowlisted Pydantic-validated tool handlers & deterministic briefing fallback
+    ├── trace.py             # Typed AgentExecutionSpec execution trace persistence helper
     └── orchestrator.py      # 6 specialist agents + Central Coordinator + execution trace DB logging
+
+frontend/src/
+├── api/{types.ts,client.ts} # Strongly typed API DTOs & credential-aware HTTP/WS client helpers
+├── context/                 # OperationalContext (active incident selector, auth session, cursor polling/WS)
+├── components/              # Layout, AuthLoginModal, OperationsMapCanvas, StructuredIncidentForm, NlIntakePanel, DisruptionDiffPanel, ui/primitives
+└── pages/                   # 9 route-lazy workspaces (CommandCentre .. AnalyticsReports)
 ```
 
 ## 2. Guardrails: Correctness Over Artificial Autonomy

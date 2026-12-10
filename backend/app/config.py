@@ -145,11 +145,9 @@ class Settings(BaseSettings):
     @property
     def read_only_mode(self) -> bool:
         """Fail closed into read-only mode if explicitly enabled or production lacks valid auth config."""
-        if self.public_read_only:
-            return True
-        if self.auth_enforced and not (self.has_session_auth or self.has_token_auth):
-            return True
-        return False
+        return self.public_read_only or (
+            self.auth_enforced and not (self.has_session_auth or self.has_token_auth)
+        )
 
     @property
     def operator_auth_configured(self) -> bool:

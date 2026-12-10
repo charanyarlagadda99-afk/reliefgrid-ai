@@ -335,8 +335,7 @@ def test_planned_mission_recovery_without_duplicates_or_extra_reservation(isolat
             DeliveryMission.mission_status != "cancelled",
         )
     ).all():
-        for line in m.allocated_supplies or []:
-            active_alloc_ids.append(int(line["allocation_id"]))
+        active_alloc_ids.extend(int(line["allocation_id"]) for line in (m.allocated_supplies or []))
     assert len(active_alloc_ids) == len(set(active_alloc_ids))
 
 
@@ -944,3 +943,141 @@ def test_demand_increase_after_partial_delivery_reallocates_cleanly(isolated_db)
     assert req.required_quantity == orig_required + 15
     assert req.delivered_quantity == delivered_before
     assert res["comparison"]["has_comparison"] is True
+
+
+def test_plan_snapshot_comparison_separates_empty_and_disruption_deltas(isolated_db):
+    """Plan snapshot comparison handles missing history and isolates disruption-driven route edits."""
+    from app.engine.plan_snapshots import compare_plan_snapshots, serialize_missions_for_snapshot
+
+    db = isolated_db
+    inc = db.scalar(select(Incident))
+    empty = compare_plan_snapshots(db, inc.id)
+    assert empty["has_comparison"] is False
+
+    run_priority_equity_allocation(db, inc.id, plan_version=1)
+    plan_and_assign_missions(db, inc.id, plan_version=1)
+    snapshot_plan_state(db, inc.id, plan_version=1, trigger_event_id=None, summary="Baseline plan v1")
+
+    m = next(x for x in db.scalars(select(DeliveryMission).where(DeliveryMission.incident_id == inc.id)).all() if x.vehicle_id)
+    m.mission_status = "dispatched"
+    db.flush()
+    pre_event = serialize_missions_for_snapshot(db, inc.id)
+
+    m.route_edge_ids = [*m.route_edge_ids, 9999]
+    m.replan_reason = "Bypassed flooded culvert"
+    snapshot_plan_state(
+        db,
+        inc.id,
+        plan_version=2,
+        trigger_event_id=None,
+        summary="Adjusted route v2",
+        pre_event_missions=pre_event,
+    )
+    comp = compare_plan_snapshots(db, inc.id, old_version=1, new_version=2)
+    assert comp["has_comparison"] is True
+    assert [t["mission_code"] for t in comp["lifecycle_transitions"]] == [m.mission_code]
+    assert [mod["mission_code"] for mod in comp["modified_missions"]] == [m.mission_code]
+    assert comp["modified_missions"][0]["old_status"] == "dispatched"
+
+
+def test_copilot_tools_allowlist_schema_guard_and_deterministic_fallback(isolated_db):
+    """Copilot executor rejects disallowed/malformed tool calls and deterministic fallback gathers state."""
+    from app.agents.copilot_tools import execute_copilot_tool, run_deterministic_copilot_fallback
+    from app.agents.gemini_client import _deterministic_parse_incident_report
+
+    db = isolated_db
+    inc = db.scalar(select(Incident))
+
+    blocked = execute_copilot_tool(
+        db,
+        "drop_all_tables",
+        {},
+        default_incident_id=inc.id,
+        parse_report_fn=lambda _d, txt: _deterministic_parse_incident_report(txt),
+    )
+    assert "not allowed" in blocked["error"]
+
+    invalid = execute_copilot_tool(
+        db,
+        "calculate_candidate_routes",
+        {"origin_node_code": "N1", "destination_node_code": "N2", "mode": "helicopter"},
+        default_incident_id=inc.id,
+        parse_report_fn=lambda _d, txt: _deterministic_parse_incident_report(txt),
+    )
+    assert invalid["summary"] == "Validation failed"
+
+    filtered = execute_copilot_tool(
+        db,
+        "get_available_inventory",
+        {"item_code": "ITEM-WAT"},
+        default_incident_id=inc.id,
+        parse_report_fn=lambda _d, txt: _deterministic_parse_incident_report(txt),
+    )
+    assert filtered["inventory"]
+    assert all(row["item"] == "ITEM-WAT" for row in filtered["inventory"])
+
+    summary_text, calls = run_deterministic_copilot_fallback(
+        db,
+        "Status check for Majuli water shortage",
+        default_incident_id=inc.id,
+        parse_report_fn=lambda _d, txt: _deterministic_parse_incident_report(txt),
+    )
+    assert "[Deterministic Operations Briefing]" in summary_text
+    assert [c["tool"] for c in calls] == [
+        "get_incident_context",
+        "get_available_inventory",
+        "get_hazard_information",
+        "get_vehicle_availability",
+    ]
+
+
+def test_gemini_exception_classification_covers_all_failure_modes():
+    """Classified Gemini failures correctly control retryability and Interactions compatibility fallback."""
+    from pydantic import BaseModel
+
+    from app.agents.gemini_client import GeminiApiError, GeminiLogisticsGateway
+
+    class _Dummy(BaseModel):
+        value: int
+
+    err = GeminiApiError("rate_limit", "429 quota hit")
+    assert err.category == "rate_limit"
+    assert GeminiLogisticsGateway._classify_exception(TimeoutError("deadline exceeded")) == ("timeout", False)
+    try:
+        _Dummy.model_validate({"value": "bad"})
+    except Exception as exc:  # noqa: BLE001 - inspect ValidationError classification
+        assert GeminiLogisticsGateway._classify_exception(exc) == ("malformed_output", False)
+    assert GeminiLogisticsGateway._classify_exception(RuntimeError("401 UNAUTHENTICATED")) == ("auth_error", False)
+    assert GeminiLogisticsGateway._classify_exception(RuntimeError("429 RESOURCE_EXHAUSTED")) == ("rate_limit", False)
+    assert GeminiLogisticsGateway._classify_exception(RuntimeError("503 SERVICE_UNAVAILABLE")) == ("service_unavailable", False)
+    assert GeminiLogisticsGateway._classify_exception(RuntimeError("404 endpoint unsupported")) == (
+        "unsupported_interactions",
+        True,
+    )
+    assert GeminiLogisticsGateway._classify_exception(RuntimeError("unexpected glitch")) == ("api_error", False)
+
+
+def test_agent_trace_spec_persists_structured_execution(isolated_db):
+    """Structured AgentExecutionSpec records non-zero duration and traceable metadata."""
+    import time
+
+    from app.agents.trace import AgentExecutionSpec, record_agent_execution
+
+    db = isolated_db
+    spec = AgentExecutionSpec(
+        agent_id="unit-test-agent",
+        agent_name="Unit Verification Agent",
+        task_type="diagnostic_trace",
+        triggering_event_id=None,
+        input_payload={"check": "trace"},
+        output_payload={"ok": True},
+        decision_summary="Recorded structured diagnostic step.",
+        state_changes=["noop_verified"],
+        started_at=datetime.now(timezone.utc),
+        start_perf=time.perf_counter(),
+        prompt_version="test-v1",
+    )
+    rec = record_agent_execution(db, spec)
+    assert rec.task_id.startswith("TSK-")
+    assert rec.duration_ms >= 1
+    assert rec.state_changes == ["noop_verified"]

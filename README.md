@@ -82,13 +82,13 @@ cd backend
 ```
 
 Test suites across backend (`backend/tests/`: `test_unit_engine.py`, `test_api_and_e2e.py`, `test_security_and_google.py`) and frontend (`frontend/tests/frontend.test.ts`):
-- **Backend (`pytest`, 51 tests)**: Priority scoring bounds, atomic inventory reservation & over-allocation rejection, fair two-tier equity allocation, unmet-demand root-cause diagnostics, closed-road exclusion & alternative routing, preloaded graph equivalence, weather failure caching + road-caution propagation, two-pass planned mission recovery & compatibility-aware fleet packing (`VEH-201`), mid-transit closure rerouting, partial delivery reconciliation, surgical stock reduction, Alembic schema migrations, URL normalization & serverless guards, RBAC (`401`/`403`), rate limiting (`429`), payload bounds (`413`), security headers, WebSocket origin validation (`1008`) & `?since_id=` event cursor sync, secret redaction, Cloud Logging JSON formatting, Google Cloud Translation v2 fallback paths, and Gemini structured extraction + Embeddings vector caching + allowlisted copilot synthesis.
-- **Frontend (`npm test`, 6 tests)**: Automated WCAG 2.2 AA contrast verification over `tokens.css`, `apiFetch` & `resolveWsUrl` URL helpers, accessibility landmarks (`aria-live`, `#main-content`, table captions/`scope="col"`, non-color `StatusBadge` icons, form ARIA), and durable DB polling sync fallback.
+- **Backend (`pytest`, 60 tests)**: Priority scoring bounds, atomic inventory reservation & over-allocation rejection, fair two-tier equity allocation, unmet-demand root-cause diagnostics, closed-road exclusion & alternative routing, preloaded graph equivalence, weather failure caching + road-caution propagation, two-pass planned mission recovery & compatibility-aware fleet packing (`VEH-201`), mid-transit closure rerouting, partial delivery reconciliation, surgical stock reduction, snapshot delta comparisons, Alembic schema migrations, URL normalization & serverless guards, RBAC (`401`/`403`), shared DB rate limiting (`429`), payload bounds (`413`), security headers, WebSocket origin validation (`1008`) & `?since_id=` event cursor sync, secret redaction, Cloud Logging JSON formatting, Google Cloud Translation v2 fallback paths, typed agent tracing (`AgentExecutionSpec`), allowlisted copilot tool validation, Gemini exception classification, and Embeddings vector caching.
+- **Frontend (`npm test`, 8 tests)**: Automated WCAG 2.2 AA contrast verification over `tokens.css`, `apiFetch` & `resolveWsUrl` URL helpers, accessibility landmarks (`aria-live`, `#main-content`, table captions/`scope="col"`, non-color `StatusBadge` icons, explicit `<input>`/`<select>` labeling across all 9 workspaces), and durable DB polling sync fallback.
 
 Run checks locally:
 ```bash
-cd backend && ruff check app tests && pytest -v
-cd frontend && npm test && npm run build
+cd backend && ruff check app tests migrations && pytest -v
+cd frontend && npm run typecheck && npm test && npm run build
 ```
 
 ---
